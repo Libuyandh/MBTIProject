@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { containsHighRiskText, fallbackFollowUps, type FollowUpQuestion } from "@/lib/followups";
 import { createTemplateReport } from "@/lib/report";
 import { QUESTIONNAIRE, scoreAssessment, type Dimension, type ScoreResult } from "@/lib/scoring";
@@ -77,7 +77,7 @@ export default function Home() {
     {recoveryNotice && <p role="status" className="disclaimer">本地记录无法安全恢复，已为你重新开始。</p>}
     {state.stage === "questionnaire" && <Questionnaire state={state} onAnswer={selectAnswer} onChange={patchAssessmentState} onFinish={finishQuestionnaire} />}
     {state.stage === "followup" && score && <FollowUp questions={followUps.length ? followUps : fallbackFollowUps(score.followUpCandidates)} source={followUpSource} state={state} onAnswer={saveFollowUp} onNote={saveNote} onFinish={() => { track("assessment_completed"); patchAssessmentState({ stage: "report" }); }} />}
-    {state.stage === "report" && score && report && <Report score={score} report={report} shared={shared} onShare={() => { track("share_card_generated"); setShared(true); }} />}
+    {state.stage === "report" && score && report && <Report score={score} report={report} shared={shared} onShare={() => { track("share_card_generated"); setShared(true); }} onCloseShare={() => setShared(false)} />}
     {state.stage === "safety" && <Safety onReset={reset} />}
   </main>;
 }
@@ -99,8 +99,23 @@ function FollowUp({ questions, source, state, onAnswer, onNote, onFinish }: { qu
   return <section className="followup"><p className="eyebrow">AI 情境追问 · {questions.length} 题</p><h2>让解释更贴近日常，<br />不会改变你的基础分数。</h2><p className="lede">当前为可恢复的模板追问。选择即可继续；补充文字完全可选。</p>{questions.map((question, index) => <fieldset className="scene" key={question.id}><legend><span>{String(index + 1).padStart(2, "0")}</span>{question.prompt}</legend>{question.options.map((option) => <button key={option} className={state.followUpAnswers[question.id] === option ? "scene-option selected" : "scene-option"} onClick={() => onAnswer(question, option)} aria-pressed={state.followUpAnswers[question.id] === option}>{option}</button>)}<label>可选补充（不会影响基础分数）<textarea value={state.notes[question.id] ?? ""} onChange={(event) => onNote(question, event.target.value)} maxLength={160} placeholder="一句话就够了，也可以留空" /></label></fieldset>)}<button className="primary-button" disabled={!complete} onClick={onFinish}>生成我的报告</button></section>;
 }
 
-function Report({ score, report, shared, onShare }: { score: ScoreResult; report: ReturnType<typeof createTemplateReport>; shared: boolean; onShare: () => void }) {
-  return <section className="report"><p className="eyebrow">测评报告 · 基础评分 {score.scoringVersion}</p><h1>{score.prototype.name}</h1><p className="lede">{score.prototype.summary}</p><div className="tag-row">{score.prototype.keywords.map((tag) => <span key={tag}>{tag}</span>)}</div><p className="report-note">以下基础分数由标准量表的确定性规则生成；情境追问只用于丰富解释，不改变分数。</p><div className="scores">{report.dimensions.map((dimension) => <article key={dimension.id}><div><h3>{dimension.name}</h3><strong>{dimension.score}</strong></div><div className="score-track" aria-hidden><i style={{ width: `${dimension.score}%` }} /></div><p>{dimension.explanation}</p></article>)}</div><ReportList title="你可能会发挥的优势" entries={report.strengths} /><ReportList title="值得温和留意的地方" entries={report.blindSpots} /><ReportList title="职业协作" entries={report.workSuggestions} /><ReportList title="亲密关系" entries={report.relationshipSuggestions} /><section className="week-plan"><h2>七天成长计划</h2>{report.weekPlan.map((day) => <div key={day.day}><span>第 {day.day} 天</span><strong>{day.title}</strong><p>{day.action}</p></div>)}</section><aside className="disclaimer">{report.disclaimer}</aside><button className="primary-button" onClick={onShare}>生成分享卡</button>{shared && <div className="share-card" role="status"><p>见己 · AI 性格镜像</p><h2>{score.prototype.name}</h2><div>{score.prototype.keywords.join(" · ")}</div><small>这是一份自我探索的摘要，不含分数、原始答案或补充文字。</small></div>}</section>;
+function Report({ score, report, shared, onShare, onCloseShare }: { score: ScoreResult; report: ReturnType<typeof createTemplateReport>; shared: boolean; onShare: () => void; onCloseShare: () => void }) {
+  return <section className="report"><p className="eyebrow">测评报告 · 基础评分 {score.scoringVersion}</p><h1>{score.prototype.name}</h1><p className="lede">{score.prototype.summary}</p><div className="tag-row">{score.prototype.keywords.map((tag) => <span key={tag}>{tag}</span>)}</div><p className="report-note">以下基础分数由标准量表的确定性规则生成；情境追问只用于丰富解释，不改变分数。</p><div className="scores">{report.dimensions.map((dimension) => <article key={dimension.id}><div><h3>{dimension.name}</h3><strong>{dimension.score}</strong></div><div className="score-track" aria-hidden><i style={{ width: `${dimension.score}%` }} /></div><p>{dimension.explanation}</p></article>)}</div><ReportList title="你可能会发挥的优势" entries={report.strengths} /><ReportList title="值得温和留意的地方" entries={report.blindSpots} /><ReportList title="职业协作" entries={report.workSuggestions} /><ReportList title="亲密关系" entries={report.relationshipSuggestions} /><section className="week-plan"><h2>七天成长计划</h2>{report.weekPlan.map((day) => <div key={day.day}><span>第 {day.day} 天</span><strong>{day.title}</strong><p>{day.action}</p></div>)}</section><aside className="disclaimer">{report.disclaimer}</aside><button className="primary-button" onClick={onShare}>生成分享卡</button>{shared && <ShareCardModal score={score} onClose={onCloseShare} />}</section>;
+}
+
+function ShareCardModal({ score, onClose }: { score: ScoreResult; onClose: () => void }) {
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    const previousOverflow = document.body.style.overflow;
+    document.addEventListener("keydown", closeOnEscape);
+    document.body.style.overflow = "hidden";
+    closeButtonRef.current?.focus();
+    return () => { document.removeEventListener("keydown", closeOnEscape); document.body.style.overflow = previousOverflow; };
+  }, [onClose]);
+
+  return <div className="share-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-card-title"><button ref={closeButtonRef} className="share-modal-close" type="button" onClick={onClose} aria-label="关闭分享卡">×</button><div className="share-card"><p>见己 · AI 性格镜像</p><h2 id="share-card-title">{score.prototype.name}</h2><div>{score.prototype.keywords.join(" · ")}</div><small>这是一份自我探索的摘要，不含分数、原始答案或补充文字。</small></div></section></div>;
 }
 
 function ReportList({ title, entries }: { title: string; entries: string[] }) { return <section className="report-list"><h2>{title}</h2>{entries.map((entry) => <p key={entry}>{entry}</p>)}</section>; }
